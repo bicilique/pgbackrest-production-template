@@ -1,0 +1,119 @@
+# =============================================================================
+# Database-WAL Central Configuration
+# This file is read by backup scripts and documentation helpers.
+# Sensitive credentials MUST come from environment variables (see .env).
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# PostgreSQL settings
+# ---------------------------------------------------------------------------
+postgres:
+  host: postgres            # Docker service name
+  port: 5432
+  superuser: "${POSTGRES_USER}"
+  database: "${TEST_DEV_DB}"
+  max_connections: 300
+  shared_buffers: "2GB"
+  effective_cache_size: "6GB"
+  maintenance_work_mem: "512MB"
+  work_mem: "32MB"
+  random_page_cost: 1.1
+  effective_io_concurrency: 200
+  checkpoint_completion_target: 0.9
+  default_statistics_target: 100
+  max_worker_processes: 8
+  max_parallel_workers_per_gather: 4
+  max_parallel_workers: 8
+
+# ---------------------------------------------------------------------------
+# WAL (Write-Ahead Log) configuration
+# ---------------------------------------------------------------------------
+wal:
+  # archive_mode=on enables WAL file archiving
+  archive_mode: "on"
+  # wal_level must be replica or logical for archiving
+  wal_level: "replica"
+  # wal_buffers: in-memory buffer for WAL writes
+  wal_buffers: "16MB"
+  # max_wal_size: trigger a checkpoint when this size is reached
+  max_wal_size: "4GB"
+  # min_wal_size: WAL files are recycled above this floor
+  min_wal_size: "1GB"
+  # wal_compression: compress WAL pages (reduces archive size)
+  wal_compression: "on"
+  # archive_command: how each completed WAL segment is archived
+  # %p = path to file   %f = file name
+  # The command copies to local dir AND uploads to RustFS
+  archive_command: "/scripts/archive.sh %p %f"
+  # archive_timeout: force a segment switch after N seconds even if idle
+  archive_timeout: 300
+  # Local WAL archive directory (inside container)
+  local_archive_dir: "/wal_archive"
+  # Log lock waits for debugging
+  log_lock_waits: "on"
+  log_min_duration_statement: 1000   # ms; log queries slower than this
+  deadlock_timeout: "1s"
+
+# ---------------------------------------------------------------------------
+# Base backup configuration
+# ---------------------------------------------------------------------------
+backup:
+  # Directory to store base backups locally (inside backup-service container)
+  base_backup_dir: "/base_backups"
+  # pg_basebackup compression format (plain | tar | gz)
+  format: "tar"
+  # Compression level 0-9
+  compress_level: 6
+  # Cron schedule for automated base backups (default: 02:00 daily)
+  schedule: "${BACKUP_CRON_SCHEDULE:-0 2 * * *}"
+  # How many base backup sets to keep locally
+  retention_count: "${BACKUP_RETENTION_COUNT:-7}"
+  # Include WAL segments in the base backup for standalone restore
+  wal_method: "stream"
+  # Checkpoint mode: fast | spread
+  checkpoint: "fast"
+  # Max transfer rate in KB/s (0 = unlimited)
+  max_rate: 0
+
+# ---------------------------------------------------------------------------
+# RustFS object storage
+# ---------------------------------------------------------------------------
+rustfs:
+  endpoint: "${RUSTFS_ENDPOINT:-http://rustfs:9000}"
+  access_key: "${RUSTFS_ACCESS_KEY}"
+  secret_key: "${RUSTFS_SECRET_KEY}"
+  region: "${RUSTFS_REGION:-us-east-1}"
+  # Bucket names
+  buckets:
+    wal_archive: "${RUSTFS_BUCKET_WAL:-pg-wal-archive}"
+    base_backups: "${RUSTFS_BUCKET_BASE:-pg-base-backups}"
+  # S3 path-style access (required for self-hosted S3)
+  path_style: true
+  # Upload concurrency
+  upload_concurrency: 4
+  # Retry on transient errors
+  max_retries: 5
+
+# ---------------------------------------------------------------------------
+# Restore configuration
+# ---------------------------------------------------------------------------
+restore:
+  # Default restore method: latest | pitr
+  default_mode: "latest"
+  # Temporary directory for restore staging
+  staging_dir: "/tmp/pg_restore_staging"
+  # recovery.conf / postgresql.auto.conf target
+  recovery_target_action: "promote"
+  # Maximum time (seconds) to wait for recovery to complete
+  recovery_timeout: 600
+
+# ---------------------------------------------------------------------------
+# Retention policy
+# ---------------------------------------------------------------------------
+retention:
+  # Keep base backups for N days
+  base_backup_days: 30
+  # Keep WAL archive files for N days (should be >= base_backup_days)
+  wal_archive_days: 35
+  # Run retention cleanup after every base backup
+  cleanup_on_backup: true

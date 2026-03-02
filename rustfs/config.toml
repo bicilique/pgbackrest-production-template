@@ -1,0 +1,77 @@
+# =============================================================================
+# rustfs/config.toml
+# Reference configuration for RustFS (informational – actual runtime config
+# is supplied via environment variables in docker-compose.yml).
+# This file documents all supported settings for fine-tuning.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+[server]
+# S3 API listener
+address          = "0.0.0.0:9000"
+# Web console listener
+console_address  = "0.0.0.0:9001"
+console_enable   = true
+
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+[auth]
+# Override with env vars: RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY
+access_key = "rustfsadmin"   # CHANGE in production
+secret_key = "rustfsadmin_secret_2024"  # CHANGE in production
+
+# ---------------------------------------------------------------------------
+# Storage volumes
+# Erasure coding across 4 volumes (2+2 parity) for data durability
+# ---------------------------------------------------------------------------
+[storage]
+volumes = [
+    "/data/rustfs0",
+    "/data/rustfs1",
+    "/data/rustfs2",
+    "/data/rustfs3",
+]
+
+# ---------------------------------------------------------------------------
+# Object cache (in-memory hot cache)
+# ---------------------------------------------------------------------------
+[cache]
+enable   = true
+ttl_secs = 300   # 5 minutes
+
+# ---------------------------------------------------------------------------
+# CORS
+# ---------------------------------------------------------------------------
+[cors]
+allowed_origins         = ["*"]
+console_allowed_origins = ["*"]
+
+# ---------------------------------------------------------------------------
+# TLS (disabled by default – configure path to enable)
+# ---------------------------------------------------------------------------
+[tls]
+# path = "/opt/tls"   # Uncomment and point to directory with tls.crt / tls.key
+
+# ---------------------------------------------------------------------------
+# Observability
+# ---------------------------------------------------------------------------
+[observability]
+log_level = "info"   # trace | debug | info | warn | error
+
+# ---------------------------------------------------------------------------
+# Bucket defaults
+# These are applied to newly created buckets unless overridden.
+# ---------------------------------------------------------------------------
+[bucket_defaults]
+versioning = false
+object_locking = false
+
+# ---------------------------------------------------------------------------
+# Retention / lifecycle (planned – check RustFS release notes)
+# ---------------------------------------------------------------------------
+# [lifecycle]
+# enabled = true
+# default_expiry_days = 90

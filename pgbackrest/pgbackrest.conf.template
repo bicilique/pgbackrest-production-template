@@ -1,0 +1,63 @@
+# =============================================================================
+# pgBackRest Configuration — pgbackrest.conf
+# Generated from template by docker-entrypoint-custom.sh
+#
+# This configuration uses RustFS (S3-compatible) as the backup repository
+# with AES-256-CBC encryption, Zstandard compression, file bundling,
+# block-level incremental, and async archiving.
+# =============================================================================
+
+[appdb]
+# PostgreSQL data directory
+pg1-path=${PGDATA}
+pg1-port=${PGPORT:-5432}
+
+[global]
+# ---- Repository: RustFS (S3-compatible object store) ----
+repo1-type=s3
+repo1-s3-endpoint=${PGBACKREST_REPO1_S3_HOST}
+repo1-s3-bucket=${PGBACKREST_REPO1_S3_BUCKET}
+repo1-s3-region=${PGBACKREST_REPO1_S3_REGION}
+repo1-s3-key=${PGBACKREST_REPO1_S3_KEY}
+repo1-s3-key-secret=${PGBACKREST_REPO1_S3_KEY_SECRET}
+repo1-s3-uri-style=path
+repo1-s3-verify-tls=n
+repo1-path=${PGBACKREST_REPO1_PATH}
+
+# ---- Encryption (AES-256-CBC) ----
+repo1-cipher-type=${PGBACKREST_REPO1_CIPHER_TYPE}
+repo1-cipher-pass=${PGBACKREST_REPO1_CIPHER_PASS}
+
+# ---- Compression (Zstandard — faster + better ratio than gzip) ----
+compress-type=${PGBACKREST_COMPRESS_TYPE}
+compress-level=${PGBACKREST_COMPRESS_LEVEL}
+
+# ---- File Bundling (reduces file count on object stores) ----
+repo1-bundle=y
+
+# ---- Block Incremental (store only changed blocks, not full files) ----
+repo1-block=y
+
+# ---- Retention ----
+repo1-retention-full=${PGBACKREST_REPO1_RETENTION_FULL}
+repo1-retention-diff=${PGBACKREST_REPO1_RETENTION_DIFF}
+
+# ---- Performance ----
+process-max=${PGBACKREST_PROCESS_MAX}
+start-fast=y
+
+# ---- Logging ----
+log-level-console=info
+log-level-file=detail
+log-path=/var/log/pgbackrest
+
+# ---- Asynchronous Archiving ----
+archive-async=y
+spool-path=/var/lib/postgresql/pgbackrest-spool
+
+[global:archive-push]
+compress-level=3
+process-max=2
+
+[global:archive-get]
+process-max=2

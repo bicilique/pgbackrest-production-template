@@ -1,0 +1,73 @@
+###############################################################################
+# postgresql.conf.template
+# Substituted by envsubst at container startup → postgresql.conf
+###############################################################################
+
+# ----------------------------------------------------------------------------
+# CONNECTIONS
+# ----------------------------------------------------------------------------
+listen_addresses        = '*'
+max_connections         = ${PG_MAX_CONNECTIONS:-300}
+superuser_reserved_connections = 5
+
+# ----------------------------------------------------------------------------
+# MEMORY
+# ----------------------------------------------------------------------------
+shared_buffers          = ${PG_SHARED_BUFFERS:-2GB}
+effective_cache_size    = ${PG_EFFECTIVE_CACHE_SIZE:-6GB}
+maintenance_work_mem    = ${PG_MAINTENANCE_WORK_MEM:-512MB}
+work_mem                = ${PG_WORK_MEM:-32MB}
+
+# ----------------------------------------------------------------------------
+# WRITE-AHEAD LOGGING (WAL)
+# ----------------------------------------------------------------------------
+wal_level               = replica
+archive_mode            = on
+# archive_command is set dynamically via entrypoint
+archive_timeout         = 300            # force segment switch every 5 min
+wal_buffers             = ${PG_WAL_BUFFERS:-16MB}
+max_wal_size            = ${PG_MAX_WAL_SIZE:-4GB}
+min_wal_size            = ${PG_MIN_WAL_SIZE:-1GB}
+wal_compression         = on
+
+# ----------------------------------------------------------------------------
+# CHECKPOINTS
+# ----------------------------------------------------------------------------
+checkpoint_completion_target = 0.9
+
+# ----------------------------------------------------------------------------
+# PARALLELISM
+# ----------------------------------------------------------------------------
+max_worker_processes            = ${PG_MAX_WORKER_PROCESSES:-8}
+max_parallel_workers_per_gather = ${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-4}
+max_parallel_workers            = ${PG_MAX_PARALLEL_WORKERS:-8}
+
+# ----------------------------------------------------------------------------
+# QUERY PLANNER
+# ----------------------------------------------------------------------------
+random_page_cost        = ${PG_RANDOM_PAGE_COST:-1.1}
+effective_io_concurrency= ${PG_EFFECTIVE_IO_CONCURRENCY:-200}
+default_statistics_target= 100
+
+# ----------------------------------------------------------------------------
+# LOCKING
+# ----------------------------------------------------------------------------
+deadlock_timeout        = 1s
+log_lock_waits          = on
+
+# ----------------------------------------------------------------------------
+# LOGGING
+# ----------------------------------------------------------------------------
+log_destination         = 'stderr'
+logging_collector       = off
+log_min_duration_statement = 1000        # log queries > 1 s
+log_checkpoints         = on
+log_connections         = on
+log_disconnections      = on
+log_line_prefix         = '%t [%p]: [%l-1] db=%d,user=%u,app=%a,client=%h '
+log_timezone            = 'UTC'
+
+# ----------------------------------------------------------------------------
+# TIMEZONE
+# ----------------------------------------------------------------------------
+timezone = 'UTC'

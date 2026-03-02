@@ -1,0 +1,250 @@
+version: "3.9"
+
+# =============================================================================
+# Database-WAL: PostgreSQL + pgBackRest + RustFS
+# Run with:  docker compose up -d
+# =============================================================================
+
+networks:
+  wal-network:
+    driver: bridge
+
+volumes:
+  db_data:
+  rustfs_data_0:
+  rustfs_data_1:
+  rustfs_data_2:
+  rustfs_data_3:
+  rustfs_logs:
+
+services:
+
+  # ============================================================
+  # 1. RustFS permission helper – runs once and exits
+  # ============================================================
+  rustfs-volume-init:
+    image: alpine:3.19
+    container_name: rustfs-volume-init
+    volumes:
+      - rustfs_data_0:/data0
+      - rustfs_data_1:/data1
+      - rustfs_data_2:/data2
+      - rustfs_data_3:/data3
+      - rustfs_logs:/logs
+    command: >
+      sh -c "
+        chown -R 10001:10001 /data0 /data1 /data2 /data3 /logs &&
+        echo '[rustfs-volume-init] Permissions fixed.' &&
+        exit 0
+      "
+    restart: "no"
+    networks:
+      - wal-network
+
+  # ============================================================
+  # 2. RustFS – S3-compatible object storage
+  # ============================================================
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: rustfs
+    depends_on:
+      rustfs-volume-init:
+        condition: service_completed_successfully
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web console
+    environment:
+      - RUSTFS_VOLUMES=/data/rustfs{0...3}
+      - RUSTFS_ADDRESS=0.0.0.0:9000
+      - RUSTFS_CONSOLE_ADDRESS=0.0.0.0:9001
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_CORS_ALLOWED_ORIGINS=*
+      - RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS=*
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}
+      - RUSTFS_OBS_LOGGER_LEVEL=info
+      - RUSTFS_OBJECT_CACHE_ENABLE=true
+      - RUSTFS_OBJECT_CACHE_TTL_SECS=300
+    volumes:
+      - rustfs_data_0:/data/rustfs0
+      - rustfs_data_1:/data/rustfs1
+      - rustfs_data_2:/data/rustfs2
+      - rustfs_data_3:/data/rustfs3
+      - rustfs_logs:/app/logs
+    networks:
+      - wal-network
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - "CMD"
+        - "sh"
+        - "-c"
+        - "curl -sf http://127.0.0.1:9000/health && curl -sf http://127.0.0.1:9001/rustfs/console/health"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # ============================================================
+  # 2b. S3 TLS Proxy – pgBackRest requires HTTPS for S3
+  # ============================================================
+  s3-proxy:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    container_name: s3-proxy
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    networks:
+      - wal-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate https://localhost:443/ || exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ============================================================
+  # 3. Bucket initializer – creates pgBackRest repo bucket
+  # ============================================================
+  rustfs-init-buckets:
+    build:
+      context: .
+      dockerfile: backup/Dockerfile
+    container_name: rustfs-init-buckets
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ENDPOINT: http://rustfs:9000
+      RUSTFS_BUCKET_WAL: ${RUSTFS_BUCKET_WAL}
+      RUSTFS_BUCKET_BASE: ${RUSTFS_BUCKET_BASE}
+      RUSTFS_REGION: ${RUSTFS_REGION}
+      PGB_REPO1_S3_BUCKET: ${PGB_REPO1_S3_BUCKET}
+    entrypoint: ["/bin/bash", "/scripts/init-buckets.sh"]
+    restart: "no"
+    networks:
+      - wal-network
+
+  # ============================================================
+  # 4. PostgreSQL with pgBackRest WAL archiving
+  # ============================================================
+  postgres:
+    build:
+      context: .
+      dockerfile: postgres/Dockerfile
+    container_name: postgres-wal
+    depends_on:
+      rustfs:
+        condition: service_healthy
+      s3-proxy:
+        condition: service_healthy
+      rustfs-init-buckets:
+        condition: service_completed_successfully
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TEST_DEV_USER: ${TEST_DEV_USER}
+      TEST_DEV_PASSWORD: ${TEST_DEV_PASSWORD}
+      TEST_DEV_DB: ${TEST_DEV_DB}
+      DEFAULT_ADMIN_CLIENT_ID: ${DEFAULT_ADMIN_CLIENT_ID}
+      DEFAULT_ADMIN_USERNAME: ${DEFAULT_ADMIN_USERNAME}
+      DEFAULT_ADMIN_SECRET: ${DEFAULT_ADMIN_SECRET}
+      DEFAULT_ADMIN_SALT: ${DEFAULT_ADMIN_SALT}
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
+      # pgBackRest configuration (PGB_ prefix avoids pgBackRest auto-reading)
+      PGB_STANZA: ${PGB_STANZA}
+      PGB_REPO1_S3_ENDPOINT: ${PGB_REPO1_S3_ENDPOINT}
+      PGB_REPO1_S3_BUCKET: ${PGB_REPO1_S3_BUCKET}
+      PGB_REPO1_S3_REGION: ${PGB_REPO1_S3_REGION}
+      PGB_REPO1_S3_KEY: ${PGB_REPO1_S3_KEY}
+      PGB_REPO1_S3_KEY_SECRET: ${PGB_REPO1_S3_KEY_SECRET}
+      PGB_REPO1_PATH: ${PGB_REPO1_PATH}
+      PGB_REPO1_STORAGE_PORT: ${PGB_REPO1_STORAGE_PORT}
+      PGB_REPO1_CIPHER_TYPE: ${PGB_REPO1_CIPHER_TYPE}
+      PGB_REPO1_CIPHER_PASS: ${PGB_REPO1_CIPHER_PASS}
+      PGB_COMPRESS_TYPE: ${PGB_COMPRESS_TYPE}
+      PGB_COMPRESS_LEVEL: ${PGB_COMPRESS_LEVEL}
+      PGB_REPO1_RETENTION_FULL: ${PGB_REPO1_RETENTION_FULL}
+      PGB_REPO1_RETENTION_DIFF: ${PGB_REPO1_RETENTION_DIFF}
+      PGB_PROCESS_MAX: ${PGB_PROCESS_MAX}
+      BACKUP_CRON_SCHEDULE: ${BACKUP_CRON_SCHEDULE}
+      BACKUP_FULL_CRON_SCHEDULE: ${BACKUP_FULL_CRON_SCHEDULE}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - wal-network
+    restart: always
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8G
+        reservations:
+          cpus: "2"
+          memory: 4G
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${TEST_DEV_DB} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ============================================================
+  # 5. Backup service – pgBackRest scheduled backups
+  # ============================================================
+  backup-service:
+    build:
+      context: .
+      dockerfile: backup/Dockerfile
+    container_name: backup-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      s3-proxy:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TEST_DEV_DB: ${TEST_DEV_DB}
+      PGHOST: postgres
+      PGPORT: "5432"
+      # pgBackRest configuration (PGB_ prefix avoids pgBackRest auto-reading)
+      PGB_STANZA: ${PGB_STANZA}
+      PGB_REPO1_S3_ENDPOINT: ${PGB_REPO1_S3_ENDPOINT}
+      PGB_REPO1_S3_BUCKET: ${PGB_REPO1_S3_BUCKET}
+      PGB_REPO1_S3_REGION: ${PGB_REPO1_S3_REGION}
+      PGB_REPO1_S3_KEY: ${PGB_REPO1_S3_KEY}
+      PGB_REPO1_S3_KEY_SECRET: ${PGB_REPO1_S3_KEY_SECRET}
+      PGB_REPO1_PATH: ${PGB_REPO1_PATH}
+      PGB_REPO1_STORAGE_PORT: ${PGB_REPO1_STORAGE_PORT}
+      PGB_REPO1_CIPHER_TYPE: ${PGB_REPO1_CIPHER_TYPE}
+      PGB_REPO1_CIPHER_PASS: ${PGB_REPO1_CIPHER_PASS}
+      PGB_COMPRESS_TYPE: ${PGB_COMPRESS_TYPE}
+      PGB_COMPRESS_LEVEL: ${PGB_COMPRESS_LEVEL}
+      PGB_REPO1_RETENTION_FULL: ${PGB_REPO1_RETENTION_FULL}
+      PGB_REPO1_RETENTION_DIFF: ${PGB_REPO1_RETENTION_DIFF}
+      PGB_PROCESS_MAX: ${PGB_PROCESS_MAX}
+      BACKUP_CRON_SCHEDULE: ${BACKUP_CRON_SCHEDULE}
+      BACKUP_FULL_CRON_SCHEDULE: ${BACKUP_FULL_CRON_SCHEDULE}
+    volumes:
+      - db_data:/var/lib/postgresql/data:ro
+    networks:
+      - wal-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'cron' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
